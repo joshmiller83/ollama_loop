@@ -13,5 +13,11 @@ dependencies = [
     "requests",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "requests-mock",
+]
+
 [project.scripts]
 ollama-loop = "ollama_loop.main:main"

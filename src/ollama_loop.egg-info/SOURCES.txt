@@ -1,0 +1,12 @@
+LICENSE
+README.md
+pyproject.toml
+src/ollama_loop/__init__.py
+src/ollama_loop/main.py
+src/ollama_loop.egg-info/PKG-INFO
+src/ollama_loop.egg-info/SOURCES.txt
+src/ollama_loop.egg-info/dependency_links.txt
+src/ollama_loop.egg-info/entry_points.txt
+src/ollama_loop.egg-info/requires.txt
+src/ollama_loop.egg-info/top_level.txt
+tests/test_main.py

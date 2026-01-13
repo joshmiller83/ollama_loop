@@ -1,0 +1,2 @@
+[console_scripts]
+ollama-loop = ollama_loop.main:main

@@ -1,0 +1,6 @@
+click
+requests
+
+[dev]
+pytest
+requests-mock
