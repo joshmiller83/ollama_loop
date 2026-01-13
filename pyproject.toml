@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ollama_loop"
+version = "0.1.0"
+description = "A CLI to process files in a folder using Ollama"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "click",
+    "requests",
+]
+
+[project.scripts]
+ollama-loop = "ollama_loop.main:main"
