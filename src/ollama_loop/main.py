@@ -43,6 +43,23 @@ def get_ollama_models():
     except requests.RequestException:
         return []
 
+def get_file_lines(file_path, num_lines, from_end=False):
+    """Reads the specified number of lines from the beginning or end of a file."""
+    try:
+        content = file_path.read_text(encoding='utf-8')
+        lines = content.splitlines()
+        if not lines:
+            return ""
+        
+        if from_end:
+            selected_lines = lines[-num_lines:]
+        else:
+            selected_lines = lines[:num_lines]
+            
+        return "\n".join(selected_lines)
+    except (UnicodeDecodeError, OSError):
+        return ""
+
 def call_ollama(model, prompt, content):
     """Sends the prompt and content to Ollama and returns the response."""
     full_prompt = f"{prompt}\n\n{content}"
@@ -108,7 +125,12 @@ def resolve_model(model_arg):
         click.echo("Invalid selection. Using default 'llama3'.")
         return "llama3"
 
-@click.command()
+@click.group()
+def cli():
+    """A CLI tool to process files using Ollama."""
+    pass
+
+@cli.command()
 @click.argument('folder', type=click.Path(exists=True, file_okay=False, path_type=pathlib.Path))
 @click.option('--prompt', '-p', required=True, help='The prompt to send to Ollama.')
 @click.option('--model', '-m', help='The Ollama model to use. Overrides saved default.')
@@ -118,7 +140,19 @@ def resolve_model(model_arg):
     default='replace',
     help='Output mode: replace file with response, or append/prepend response to original content.'
 )
-def main(folder, prompt, model, mode):
+@click.option(
+    '--sort',
+    type=click.Choice(['asc', 'desc'], case_sensitive=False),
+    default='asc',
+    help='Sort order for processing files (by filename).'
+)
+@click.option(
+    '--context', '-c',
+    type=int,
+    default=0,
+    help='Number of lines to include from previous and next files as context.'
+)
+def process(folder, prompt, model, mode, sort, context):
     """Process files in FOLDER using Ollama with PROMPT."""
     
     # Resolve the model to use
@@ -134,12 +168,15 @@ def main(folder, prompt, model, mode):
     click.echo(f"Output directory: {output_dir}")
     click.echo(f"Using model: {final_model}")
     click.echo(f"Mode: {mode}")
+    click.echo(f"Sort: {sort}")
+    if context > 0:
+        click.echo(f"Context lines: {context}")
 
-    for file_path in folder.iterdir():
-        # Skip directories (including the output dir) and hidden files
-        if file_path.is_dir() or file_path.name.startswith('.'):
-            continue
+    # Gather and sort files
+    files = [f for f in folder.iterdir() if not f.is_dir() and not f.name.startswith('.')]
+    files.sort(key=lambda f: f.name, reverse=(sort == 'desc'))
 
+    for i, file_path in enumerate(files):
         click.echo(f"Processing file: {file_path.name}...", nl=False) 
         
         try:
@@ -147,8 +184,37 @@ def main(folder, prompt, model, mode):
         except UnicodeDecodeError:
             click.echo(" Skipped (Not a text file)")
             continue
+
+        # Construct Prompt with Context
+        if context > 0:
+            previous_context = ""
+            next_context = ""
             
-        response_text = call_ollama(final_model, prompt, content)
+            if i > 0:
+                previous_context = get_file_lines(files[i-1], context, from_end=True)
+            
+            if i < len(files) - 1:
+                next_context = get_file_lines(files[i+1], context, from_end=False)
+            
+            final_content = "The following content contains the target file to process, wrapped in <current_file>."
+            if previous_context or next_context:
+                final_content += " It also contains context from neighboring files wrapped in <previous_context> or <next_context> tags. " \
+                                 "These are provided ONLY for transition context. "
+            final_content += "You must ONLY process and respond to the content within <current_file>.\n\n"
+            
+            if previous_context:
+                final_content += f"<previous_context>\n{previous_context}\n</previous_context>\n\n"
+            
+            final_content += f"<current_file>\n{content}\n</current_file>"
+            
+            if next_context:
+                final_content += f"\n\n<next_context>\n{next_context}\n</next_context>"
+            
+            content_to_send = final_content
+        else:
+            content_to_send = content
+            
+        response_text = call_ollama(final_model, prompt, content_to_send)
         
         if response_text is None:
             click.echo(" Failed (API Error)")
@@ -158,14 +224,58 @@ def main(folder, prompt, model, mode):
         if mode == 'replace':
             output_content = response_text
         elif mode == 'append':
+            # Use original content (not wrapped) for appending
             output_content = f"{content}\n\n{response_text}"
         elif mode == 'prepend':
+             # Use original content (not wrapped) for appending
             output_content = f"{response_text}\n\n{content}"
             
         output_file = output_dir / file_path.name
         output_file.write_text(output_content, encoding='utf-8')
         
         click.echo(" Done")
+
+@cli.command()
+@click.argument('folder', type=click.Path(exists=True, file_okay=False, path_type=pathlib.Path))
+@click.option(
+    '--output', '-o',
+    default='combined.txt',
+    help='Name of the output file.'
+)
+@click.option(
+    '--sort',
+    type=click.Choice(['asc', 'desc'], case_sensitive=False),
+    default='desc',
+    help='Sort order for combining files (by filename). Defaults to descending.'
+)
+def combine(folder, output, sort):
+    """Combines all text files in FOLDER into a single file."""
+    click.echo(f"Combining files in: {folder}")
+    click.echo(f"Sort order: {sort}")
+    
+    # Gather and sort files
+    files = [f for f in folder.iterdir() if not f.is_dir() and not f.name.startswith('.')]
+    files.sort(key=lambda f: f.name, reverse=(sort == 'desc'))
+    
+    combined_content = []
+    
+    for file_path in files:
+        if file_path.name == output:
+            continue
+            
+        try:
+            text = file_path.read_text(encoding='utf-8')
+            combined_content.append(f"--- START FILE: {file_path.name} ---\n{text}\n--- END FILE: {file_path.name} ---\n")
+            click.echo(f"Added: {file_path.name}")
+        except UnicodeDecodeError:
+            click.echo(f"Skipped (Binary): {file_path.name}")
+            
+    output_path = folder / output
+    output_path.write_text("\n".join(combined_content), encoding='utf-8')
+    click.echo(f"Successfully combined {len(combined_content)} files into {output_path}")
+
+def main():
+    cli()
 
 if __name__ == "__main__":
     main()
